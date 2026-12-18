@@ -7,7 +7,7 @@ Tum goruntu isleme matematigi src/core/islemler.py icindedir.
 
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import colorchooser, filedialog, messagebox
 
 import numpy as np
 from PIL import Image, ImageTk
@@ -43,10 +43,12 @@ class Uygulama:
         self.gecmis: list[np.ndarray] = []
         self.max_gecmis = 25
 
-        # Etkilesimli arac modu: "normal" | "kirp"
+        # Etkilesimli arac modu: "normal" | "kirp" | "boya"
         self.mod = "normal"
         self._kirp_baslangic: tuple[int, int] | None = None
         self._kirp_kutu_id: int | None = None
+        self.boya_rengi: tuple[int, int, int] = (245, 158, 11)
+        self.boya_rengi_hex = "#f59e0b"
 
         # Tkinter'in resmi cope atmamasi icin referansi sakliyoruz
         self.tk_resim = None
@@ -60,9 +62,12 @@ class Uygulama:
         self._ornek_yukle()
 
     def _arayuzu_kur(self):
-        # 1) Goruntu alani
-        resim_cerceve = tk.Frame(self.kok, bg="#111827", bd=1, relief="solid")
-        resim_cerceve.pack(padx=14, pady=(12, 8))
+        # 1) Ust goruntu alani + sagda canli histogram paneli
+        ust_alan = tk.Frame(self.kok, bg=ARKA_PLAN)
+        ust_alan.pack(padx=14, pady=(12, 8))
+
+        resim_cerceve = tk.Frame(ust_alan, bg="#111827", bd=1, relief="solid")
+        resim_cerceve.pack(side="left")
 
         self.tuval = tk.Canvas(
             resim_cerceve,
@@ -75,6 +80,45 @@ class Uygulama:
         self.tuval.bind("<ButtonPress-1>", self._tuval_basildi)
         self.tuval.bind("<B1-Motion>", self._tuval_suruklendi)
         self.tuval.bind("<ButtonRelease-1>", self._tuval_birakildi)
+
+        # Canli parlaklik histogrami paneli
+        hist_panel = tk.Frame(ust_alan, bg=PANEL_RENK, bd=1, relief="solid", padx=8, pady=8)
+        hist_panel.pack(side="left", padx=(10, 0), fill="y")
+
+        tk.Label(
+            hist_panel,
+            text="Parlaklik Histogrami",
+            bg=PANEL_RENK,
+            fg=YAZI_RENK,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w", pady=(0, 6))
+
+        self.hist_g = 210
+        self.hist_y = 220
+        self.hist_tuval = tk.Canvas(
+            hist_panel,
+            width=self.hist_g,
+            height=self.hist_y,
+            bg="#111827",
+            highlightthickness=0,
+        )
+        self.hist_tuval.pack()
+
+        eksen = tk.Frame(hist_panel, bg=PANEL_RENK)
+        eksen.pack(fill="x", pady=(2, 6))
+        tk.Label(eksen, text="0 (Koyu)", bg=PANEL_RENK, fg=ALT_YAZI, font=("Segoe UI", 8)).pack(side="left")
+        tk.Label(eksen, text="255 (Acik)", bg=PANEL_RENK, fg=ALT_YAZI, font=("Segoe UI", 8)).pack(side="right")
+
+        self.hist_ozet = tk.Label(
+            hist_panel,
+            text="Ort: -",
+            bg=PANEL_RENK,
+            fg=ALT_YAZI,
+            justify="left",
+            anchor="w",
+            font=("Segoe UI", 8),
+        )
+        self.hist_ozet.pack(fill="x", pady=(4, 0))
 
         # 2) Ust islem cubugu
         self._buton_cubugu([
@@ -127,6 +171,54 @@ class Uygulama:
             cursor="hand2",
         )
         self.kirp_btn.pack(side="left", padx=4)
+
+        self.boya_btn = tk.Button(
+            self.arac_cerceve,
+            text="Boya Kovasi (BFS)",
+            command=self._boya_modu_degistir,
+            bg=BUTON_RENK,
+            fg=YAZI_RENK,
+            activebackground=BUTON_HOVER,
+            activeforeground="#ffffff",
+            relief="flat",
+            padx=10,
+            pady=5,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        )
+        self.boya_btn.pack(side="left", padx=4)
+
+        self.boya_renk_btn = tk.Button(
+            self.arac_cerceve,
+            text="Renk Sec",
+            command=self._boya_rengi_sec,
+            bg=self.boya_rengi_hex,
+            fg="#111827",
+            relief="flat",
+            padx=8,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        self.boya_renk_btn.pack(side="left", padx=4)
+
+        tk.Label(self.arac_cerceve, text="Tolerans:", bg=ARKA_PLAN, fg=ALT_YAZI, font=("Segoe UI", 9)).pack(
+            side="left", padx=(8, 3)
+        )
+        self.tolerans_var = tk.IntVar(value=35)
+        tk.Spinbox(
+            self.arac_cerceve,
+            from_=0,
+            to=150,
+            increment=5,
+            width=4,
+            textvariable=self.tolerans_var,
+            bg="#111827",
+            fg=YAZI_RENK,
+            buttonbackground=BUTON_RENK,
+            relief="flat",
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(0, 4))
 
         # 5) Damga satiri (metin + renk + kose + buton)
         damga_cerceve = tk.Frame(self.kok, bg=ARKA_PLAN)
@@ -306,7 +398,13 @@ class Uygulama:
     def _mod_ayarla(self, yeni_mod: str):
         self.mod = yeni_mod
         self.kirp_btn.config(bg="#d97706" if self.mod == "kirp" else BUTON_RENK)
-        self.tuval.config(cursor="crosshair" if self.mod == "kirp" else "")
+        self.boya_btn.config(bg="#0d9488" if self.mod == "boya" else BUTON_RENK)
+        if self.mod == "kirp":
+            self.tuval.config(cursor="crosshair")
+        elif self.mod == "boya":
+            self.tuval.config(cursor="tcross")
+        else:
+            self.tuval.config(cursor="")
         if self._kirp_kutu_id is not None:
             self.tuval.delete(self._kirp_kutu_id)
             self._kirp_kutu_id = None
@@ -318,6 +416,24 @@ class Uygulama:
         else:
             self._mod_ayarla("kirp")
             self._durum_guncelle("Kirpma modu acik: Fotograf uzerinde fareyle alan secin")
+
+    def _boya_modu_degistir(self):
+        if self.mod == "boya":
+            self._mod_ayarla("normal")
+            self._durum_guncelle("Boya kovasi kapatildi")
+        else:
+            self._mod_ayarla("boya")
+            self._durum_guncelle("Boya kovasi acik: Boyamak istediginiz bolgeye tiklayin")
+
+    def _boya_rengi_sec(self):
+        rgb, hex_renk = colorchooser.askcolor(color=self.boya_rengi_hex, title="Boya Kovasi Rengi Sec")
+        if rgb and hex_renk:
+            self.boya_rengi = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+            self.boya_rengi_hex = hex_renk
+            # Acik renkte siyah yazi, koyu renkte beyaz yazi sec
+            parlak = 0.299 * self.boya_rengi[0] + 0.587 * self.boya_rengi[1] + 0.114 * self.boya_rengi[2]
+            yazi = "#111827" if parlak > 140 else "#ffffff"
+            self.boya_renk_btn.config(bg=hex_renk, fg=yazi)
 
     def _tuvalden_piksele(self, tx: int, ty: int) -> tuple[int, int]:
         """Tuval koordinatini gercek numpy goruntu koordinatina cevirir."""
@@ -335,6 +451,18 @@ class Uygulama:
             self._kirp_kutu_id = self.tuval.create_rectangle(
                 olay.x, olay.y, olay.x, olay.y, outline="#facc15", width=2, dash=(4, 2)
             )
+        elif self.mod == "boya":
+            px, py = self._tuvalden_piksele(olay.x, olay.y)
+            h, w = self.dizi.shape[:2]
+            if 0 <= px < w and 0 <= py < h:
+                try:
+                    tol = max(0, min(255, int(self.tolerans_var.get())))
+                except (ValueError, tk.TclError):
+                    tol = 35
+                self.uygula(
+                    lambda d: F.boya_kovasi(d, px, py, self.boya_rengi, tolerans=tol),
+                    f"Boya kovasi uygulandi ({px}, {py}) - tolerans: {tol}",
+                )
 
     def _tuval_suruklendi(self, olay):
         if self.mod == "kirp" and self._kirp_baslangic is not None and self._kirp_kutu_id is not None:
@@ -411,6 +539,31 @@ class Uygulama:
         self.resim_x0 = (MAX_GORUNTU_G - yeni_g) // 2
         self.resim_y0 = (MAX_GORUNTU_Y - yeni_y) // 2
         self.tuval.create_image(self.resim_x0, self.resim_y0, anchor="nw", image=self.tk_resim)
+        self._histogram_ciz()
+
+    def _histogram_ciz(self):
+        """Guncel fotografin parlaklik histogramini cubuk grafik olarak cizer."""
+        if self.dizi is None:
+            return
+        self.hist_tuval.delete("all")
+        sayilar, _ = F.parlaklik_histogrami(self.dizi, kutu_sayisi=32)
+        en_buyuk = int(sayilar.max()) if sayilar.size else 1
+        if en_buyuk == 0:
+            en_buyuk = 1
+
+        cubuk_g = self.hist_g / len(sayilar)
+        for i, adet in enumerate(sayilar):
+            yuk = (adet / en_buyuk) * (self.hist_y - 12)
+            x1 = i * cubuk_g + 1
+            x2 = (i + 1) * cubuk_g - 1
+            y1 = self.hist_y - yuk
+            y2 = self.hist_y
+            self.hist_tuval.create_rectangle(x1, y1, x2, y2, fill="#60a5fa", outline="")
+
+        gri_kanal = F.gri(self.dizi)[:, :, 0]
+        self.hist_ozet.config(
+            text=f"Ortalama: {gri_kanal.mean():.1f}\nMin: {int(gri_kanal.min())}  |  Max: {int(gri_kanal.max())}"
+        )
 
     def _durum_guncelle(self, mesaj: str):
         if self.dizi is None:
