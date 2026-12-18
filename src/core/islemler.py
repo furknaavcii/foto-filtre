@@ -6,7 +6,7 @@ Arayuz (Tkinter) kodundan bagimsizdir, bu yuzden tek basina test edilebilir.
 """
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
 def yukle(yol: str) -> np.ndarray:
@@ -58,5 +58,82 @@ def sepya(d: np.ndarray) -> np.ndarray:
     yb = 0.272 * r + 0.534 * g + 0.131 * b
     out = np.stack([yr, yg, yb], axis=2)
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+# =============================================================================
+# PILLOW HAZIR FILTRELERI VE DAMGA
+# =============================================================================
+
+def bulanik(d: np.ndarray, yaricap: float = 3) -> np.ndarray:
+    """Bulaniklastirma (Gauss). Komsu piksellerin ortalamasina yaklastirir."""
+    im = Image.fromarray(d).filter(ImageFilter.GaussianBlur(yaricap))
+    return np.array(im)
+
+
+def kenar(d: np.ndarray) -> np.ndarray:
+    """Kenar bulma (Pillow FIND_EDGES). Ani piksel degisimlerini isaretler."""
+    im = Image.fromarray(d).convert("L").filter(ImageFilter.FIND_EDGES)
+    k = np.array(im).astype(np.uint8)
+    return np.stack([k, k, k], axis=2)
+
+
+def keskinlestir(d: np.ndarray) -> np.ndarray:
+    """Keskinlestirme (bulanigin tersi): komsu pikseller arasi farki artirir."""
+    im = Image.fromarray(d).filter(ImageFilter.SHARPEN)
+    return np.array(im)
+
+
+def _yazi_tipi_bul(boyut: int):
+    """Turkce karakter destekleyen sistem fontunu dener, yoksa varsayilani verir."""
+    adaylar = [
+        "arial.ttf",
+        "segoeui.ttf",
+        "DejaVuSans.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+    ]
+    for ad in adaylar:
+        try:
+            return ImageFont.truetype(ad, boyut)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def damga(d: np.ndarray, metin: str = "© Foto Filtre") -> np.ndarray:
+    """Fotografin sag alt kosesine yari saydam serit uzerinde yazi basar."""
+    if not metin or not metin.strip():
+        return d.copy()
+
+    im = Image.fromarray(d).convert("RGBA")
+    genislik, yukseklik = im.size
+
+    # Ayri, tamamen seffaf bir katman aciyoruz
+    katman = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    ciz = ImageDraw.Draw(katman)
+
+    font_boyut = max(14, int(min(genislik, yukseklik) * 0.065))
+    font = _yazi_tipi_bul(font_boyut)
+
+    # Yazinin kaplayacagi alani olcelim
+    kutu = ciz.textbbox((0, 0), metin, font=font)
+    yazi_g = kutu[2] - kutu[0]
+    yazi_y = kutu[3] - kutu[1]
+
+    pad_x, pad_y = 10, 6
+    kenar_bosluk = 10
+
+    x2 = genislik - kenar_bosluk
+    y2 = yukseklik - kenar_bosluk
+    x1 = max(0, x2 - yazi_g - 2 * pad_x)
+    y1 = max(0, y2 - yazi_y - 2 * pad_y)
+
+    # Yari saydam siyah serit + beyaz yazi
+    ciz.rectangle([x1, y1, x2, y2], fill=(0, 0, 0, 110))
+    ciz.text((x1 + pad_x - kutu[0], y1 + pad_y - kutu[1]), metin, font=font, fill=(255, 255, 255, 235))
+
+    # Iki katmani alpha_composite ile birlestirip RGB'ye donuyoruz
+    return np.array(Image.alpha_composite(im, katman).convert("RGB"))
+
 
 
