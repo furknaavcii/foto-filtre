@@ -44,6 +44,7 @@ class Uygulama:
         self.gosterim_olcek = 1.0
         self.resim_x0 = 0
         self.resim_y0 = 0
+        self._kaydirici_guncelleniyor = False
 
         self._arayuzu_kur()
         self._ornek_yukle()
@@ -91,6 +92,105 @@ class Uygulama:
             ("Keskinlestir", lambda: self.uygula(F.keskinlestir, "Keskinlestirme uygulandi")),
             ("Sobel Kenar", lambda: self.uygula(F.sobel_kenar, "Sobel konvolusyon kenar uygulandi")),
         ])
+
+        # 5) Damga satiri (metin + renk + kose + buton)
+        damga_cerceve = tk.Frame(self.kok, bg=ARKA_PLAN)
+        damga_cerceve.pack(pady=(6, 4))
+
+        self.damga_metni = tk.Entry(
+            damga_cerceve,
+            width=22,
+            bg="#111827",
+            fg=YAZI_RENK,
+            insertbackground=YAZI_RENK,
+            relief="flat",
+            font=("Segoe UI", 10),
+        )
+        self.damga_metni.insert(0, "© Furkan")
+        self.damga_metni.pack(side="left", padx=(0, 6), ipady=4)
+
+        self.damga_renk_var = tk.StringVar(value="Beyaz")
+        renk_menu = tk.OptionMenu(damga_cerceve, self.damga_renk_var, *F.DAMGA_RENKLERI.keys())
+        renk_menu.config(
+            bg=BUTON_RENK,
+            fg=YAZI_RENK,
+            activebackground=BUTON_HOVER,
+            activeforeground="#ffffff",
+            highlightthickness=0,
+            relief="flat",
+            font=("Segoe UI", 9),
+        )
+        renk_menu["menu"].config(bg=PANEL_RENK, fg=YAZI_RENK)
+        renk_menu.pack(side="left", padx=3)
+
+        self.damga_kose_var = tk.StringVar(value="Sag Alt")
+        kose_menu = tk.OptionMenu(
+            damga_cerceve, self.damga_kose_var, "Sag Alt", "Sol Alt", "Sag Ust", "Sol Ust"
+        )
+        kose_menu.config(
+            bg=BUTON_RENK,
+            fg=YAZI_RENK,
+            activebackground=BUTON_HOVER,
+            activeforeground="#ffffff",
+            highlightthickness=0,
+            relief="flat",
+            font=("Segoe UI", 9),
+        )
+        kose_menu["menu"].config(bg=PANEL_RENK, fg=YAZI_RENK)
+        kose_menu.pack(side="left", padx=3)
+
+        tk.Button(
+            damga_cerceve,
+            text="Damga Ekle",
+            command=self.damgala,
+            bg=VURGU_RENK,
+            fg="#ffffff",
+            activebackground="#2563eb",
+            activeforeground="#ffffff",
+            relief="flat",
+            padx=12,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(6, 0))
+
+        # 6) Canli kaydiricilar: Parlaklik ve Kontrast
+        kaydirici_cerceve = tk.Frame(self.kok, bg=ARKA_PLAN)
+        kaydirici_cerceve.pack(pady=(2, 4))
+
+        tk.Label(kaydirici_cerceve, text="Parlaklik", bg=ARKA_PLAN, fg=YAZI_RENK, font=("Segoe UI", 9)).grid(
+            row=0, column=0, padx=(0, 8), sticky="e"
+        )
+        self.parlaklik_kaydirici = tk.Scale(
+            kaydirici_cerceve,
+            from_=-100,
+            to=100,
+            orient="horizontal",
+            length=220,
+            bg=ARKA_PLAN,
+            fg=YAZI_RENK,
+            troughcolor="#111827",
+            highlightthickness=0,
+            command=self._kaydiricilari_uygula,
+        )
+        self.parlaklik_kaydirici.grid(row=0, column=1, padx=(0, 18))
+
+        tk.Label(kaydirici_cerceve, text="Kontrast", bg=ARKA_PLAN, fg=YAZI_RENK, font=("Segoe UI", 9)).grid(
+            row=0, column=2, padx=(0, 8), sticky="e"
+        )
+        self.kontrast_kaydirici = tk.Scale(
+            kaydirici_cerceve,
+            from_=-100,
+            to=100,
+            orient="horizontal",
+            length=220,
+            bg=ARKA_PLAN,
+            fg=YAZI_RENK,
+            troughcolor="#111827",
+            highlightthickness=0,
+            command=self._kaydiricilari_uygula,
+        )
+        self.kontrast_kaydirici.grid(row=0, column=3)
 
         # Alt durum cubugu
         self.durum_etiketi = tk.Label(
@@ -143,8 +243,40 @@ class Uygulama:
         self.taban = self.orijinal.copy()
         self.dizi = self.orijinal.copy()
         self.dosya_adi = os.path.basename(yol)
+        self._kaydiricilari_sifirla()
         self.goster()
         self._durum_guncelle(f"Acildi: {self.dosya_adi}")
+
+    def _kaydiricilari_sifirla(self):
+        self._kaydirici_guncelleniyor = True
+        self.parlaklik_kaydirici.set(0)
+        self.kontrast_kaydirici.set(0)
+        self._kaydirici_guncelleniyor = False
+
+    def _kaydiricilari_uygula(self, _deger=None):
+        """Parlaklik ve kontrast kaydiricilarini hep taban goruntu uzerine uygular."""
+        if self._kaydirici_guncelleniyor or self.taban is None:
+            return
+        p = int(self.parlaklik_kaydirici.get())
+        k = int(self.kontrast_kaydirici.get())
+
+        sonuc = self.taban
+        if p != 0:
+            sonuc = F.parlaklik(sonuc, p)
+        if k != 0:
+            sonuc = F.kontrast(sonuc, k)
+
+        self.dizi = sonuc
+        self.goster()
+        self._durum_guncelle(f"Parlaklik: {p:+d}, Kontrast: {k:+d}")
+
+    def damgala(self):
+        if self.dizi is None:
+            return
+        metin = self.damga_metni.get()
+        renk = self.damga_renk_var.get()
+        kose = self.damga_kose_var.get()
+        self.uygula(lambda d: F.damga(d, metin, renk=renk, kose=kose), f"Damga eklendi ({kose}, {renk})")
 
     def goster(self):
         """Guncel numpy dizisini tuvalde ortalayarak gosterir."""
@@ -183,6 +315,7 @@ class Uygulama:
             return
         self.dizi = fn(self.dizi)
         self.taban = self.dizi.copy()
+        self._kaydiricilari_sifirla()
         self.goster()
         self._durum_guncelle(aciklama)
 
@@ -202,6 +335,7 @@ class Uygulama:
             return
         self.dizi = self.orijinal.copy()
         self.taban = self.orijinal.copy()
+        self._kaydiricilari_sifirla()
         self.goster()
         self._durum_guncelle("Orijinal fotografa donuldu")
 
