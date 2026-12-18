@@ -39,6 +39,15 @@ class Uygulama:
         self.dizi: np.ndarray | None = None
         self.dosya_adi = ""
 
+        # Geri al yigini (en fazla 25 adim saklar)
+        self.gecmis: list[np.ndarray] = []
+        self.max_gecmis = 25
+
+        # Etkilesimli arac modu: "normal" | "kirp"
+        self.mod = "normal"
+        self._kirp_baslangic: tuple[int, int] | None = None
+        self._kirp_kutu_id: int | None = None
+
         # Tkinter'in resmi cope atmamasi icin referansi sakliyoruz
         self.tk_resim = None
         self.gosterim_olcek = 1.0
@@ -47,6 +56,7 @@ class Uygulama:
         self._kaydirici_guncelleniyor = False
 
         self._arayuzu_kur()
+        self.kok.bind("<Control-z>", lambda _e: self.geri_al())
         self._ornek_yukle()
 
     def _arayuzu_kur(self):
@@ -62,14 +72,19 @@ class Uygulama:
             highlightthickness=0,
         )
         self.tuval.pack()
+        self.tuval.bind("<ButtonPress-1>", self._tuval_basildi)
+        self.tuval.bind("<B1-Motion>", self._tuval_suruklendi)
+        self.tuval.bind("<ButtonRelease-1>", self._tuval_birakildi)
 
         # 2) Ust islem cubugu
         self._buton_cubugu([
             ("Ac", self.ac),
+            ("Geri Al", self.geri_al),
             ("Sifirla", self.sifirla),
             ("Dondur", lambda: self.uygula(F.dondur, "90° donduruldu")),
             ("Aynala", lambda: self.uygula(F.aynala, "Yatay aynalandi")),
             ("Dikey Aynala", lambda: self.uygula(F.dikey_aynala, "Dikey aynalandi")),
+            ("Toplu Islem", self.toplu_islem_penceresi),
             ("Kaydet", self.kaydet),
         ])
 
@@ -92,6 +107,26 @@ class Uygulama:
             ("Keskinlestir", lambda: self.uygula(F.keskinlestir, "Keskinlestirme uygulandi")),
             ("Sobel Kenar", lambda: self.uygula(F.sobel_kenar, "Sobel konvolusyon kenar uygulandi")),
         ])
+
+        # 4.5) Etkilesimli araclar satiri
+        self.arac_cerceve = tk.Frame(self.kok, bg=ARKA_PLAN)
+        self.arac_cerceve.pack(pady=(5, 2))
+
+        self.kirp_btn = tk.Button(
+            self.arac_cerceve,
+            text="Kirp (Fareyle Sec)",
+            command=self._kirp_modu_degistir,
+            bg=BUTON_RENK,
+            fg=YAZI_RENK,
+            activebackground=BUTON_HOVER,
+            activeforeground="#ffffff",
+            relief="flat",
+            padx=10,
+            pady=5,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        )
+        self.kirp_btn.pack(side="left", padx=4)
 
         # 5) Damga satiri (metin + renk + kose + buton)
         damga_cerceve = tk.Frame(self.kok, bg=ARKA_PLAN)
@@ -243,9 +278,84 @@ class Uygulama:
         self.taban = self.orijinal.copy()
         self.dizi = self.orijinal.copy()
         self.dosya_adi = os.path.basename(yol)
+        self.gecmis.clear()
+        self._mod_ayarla("normal")
         self._kaydiricilari_sifirla()
         self.goster()
         self._durum_guncelle(f"Acildi: {self.dosya_adi}")
+
+    def _gecmise_kaydet(self):
+        """Geri alabilmek icin mevcut goruntuyu yigina ekler."""
+        if self.dizi is None:
+            return
+        self.gecmis.append(self.dizi.copy())
+        if len(self.gecmis) > self.max_gecmis:
+            self.gecmis.pop(0)
+
+    def geri_al(self):
+        """Yigindaki son goruntuye bir adim geri doner."""
+        if not self.gecmis:
+            self._durum_guncelle("Geri alinacak islem yok")
+            return
+        self.dizi = self.gecmis.pop()
+        self.taban = self.dizi.copy()
+        self._kaydiricilari_sifirla()
+        self.goster()
+        self._durum_guncelle(f"Geri alindi (kalan adim: {len(self.gecmis)})")
+
+    def _mod_ayarla(self, yeni_mod: str):
+        self.mod = yeni_mod
+        self.kirp_btn.config(bg="#d97706" if self.mod == "kirp" else BUTON_RENK)
+        self.tuval.config(cursor="crosshair" if self.mod == "kirp" else "")
+        if self._kirp_kutu_id is not None:
+            self.tuval.delete(self._kirp_kutu_id)
+            self._kirp_kutu_id = None
+
+    def _kirp_modu_degistir(self):
+        if self.mod == "kirp":
+            self._mod_ayarla("normal")
+            self._durum_guncelle("Kirpma modu kapatildi")
+        else:
+            self._mod_ayarla("kirp")
+            self._durum_guncelle("Kirpma modu acik: Fotograf uzerinde fareyle alan secin")
+
+    def _tuvalden_piksele(self, tx: int, ty: int) -> tuple[int, int]:
+        """Tuval koordinatini gercek numpy goruntu koordinatina cevirir."""
+        px = int((tx - self.resim_x0) / self.gosterim_olcek)
+        py = int((ty - self.resim_y0) / self.gosterim_olcek)
+        return px, py
+
+    def _tuval_basildi(self, olay):
+        if self.dizi is None:
+            return
+        if self.mod == "kirp":
+            self._kirp_baslangic = (olay.x, olay.y)
+            if self._kirp_kutu_id is not None:
+                self.tuval.delete(self._kirp_kutu_id)
+            self._kirp_kutu_id = self.tuval.create_rectangle(
+                olay.x, olay.y, olay.x, olay.y, outline="#facc15", width=2, dash=(4, 2)
+            )
+
+    def _tuval_suruklendi(self, olay):
+        if self.mod == "kirp" and self._kirp_baslangic is not None and self._kirp_kutu_id is not None:
+            x0, y0 = self._kirp_baslangic
+            self.tuval.coords(self._kirp_kutu_id, x0, y0, olay.x, olay.y)
+
+    def _tuval_birakildi(self, olay):
+        if self.mod != "kirp" or self._kirp_baslangic is None or self.dizi is None:
+            return
+        x0, y0 = self._kirp_baslangic
+        self._kirp_baslangic = None
+        if self._kirp_kutu_id is not None:
+            self.tuval.delete(self._kirp_kutu_id)
+            self._kirp_kutu_id = None
+
+        px1, py1 = self._tuvalden_piksele(x0, y0)
+        px2, py2 = self._tuvalden_piksele(olay.x, olay.y)
+
+        if abs(px2 - px1) >= 5 and abs(py2 - py1) >= 5:
+            self.uygula(lambda d: F.kirp(d, px1, py1, px2, py2), "Fotograf kirpildi")
+        self._mod_ayarla("normal")
 
     def _kaydiricilari_sifirla(self):
         self._kaydirici_guncelleniyor = True
@@ -313,6 +423,7 @@ class Uygulama:
         """Verilen cekirdek fonksiyonunu guncel goruntuye uygular."""
         if self.dizi is None:
             return
+        self._gecmise_kaydet()
         self.dizi = fn(self.dizi)
         self.taban = self.dizi.copy()
         self._kaydiricilari_sifirla()
@@ -333,11 +444,105 @@ class Uygulama:
     def sifirla(self):
         if self.orijinal is None:
             return
+        self._gecmise_kaydet()
         self.dizi = self.orijinal.copy()
         self.taban = self.orijinal.copy()
         self._kaydiricilari_sifirla()
         self.goster()
         self._durum_guncelle("Orijinal fotografa donuldu")
+
+    def toplu_islem_penceresi(self):
+        """Bir klasordeki tum fotograflara ayni filtreyi uygulamak icin pencere acar."""
+        pencere = tk.Toplevel(self.kok)
+        pencere.title("Toplu Klasor Islemi")
+        pencere.configure(bg=ARKA_PLAN)
+        pencere.resizable(False, False)
+
+        filtreler = {
+            "Gri": F.gri,
+            "Sepya": F.sepya,
+            "Negatif": F.negatif,
+            "Esikle": lambda d: F.esik(d, 128),
+            "Bulanik": lambda d: F.bulanik(d, 3),
+            "Kenar (Pillow)": F.kenar,
+            "Sobel Kenar": F.sobel_kenar,
+            "Keskinlestir": F.keskinlestir,
+            "Yumusat": F.yumusat,
+            "Kirmizi +": lambda d: F.kirmizi_guclendir(d, 40),
+            "Dondur": F.dondur,
+            "Aynala": F.aynala,
+            "Dikey Aynala": F.dikey_aynala,
+        }
+
+        girdi_var = tk.StringVar()
+        cikti_var = tk.StringVar()
+        filtre_var = tk.StringVar(value="Sepya")
+
+        def klasor_sec(hedef_var):
+            secilen = filedialog.askdirectory(title="Klasor Sec")
+            if secilen:
+                hedef_var.set(secilen)
+
+        tk.Label(pencere, text="Kaynak Klasor:", bg=ARKA_PLAN, fg=YAZI_RENK).grid(
+            row=0, column=0, padx=10, pady=8, sticky="e"
+        )
+        tk.Entry(pencere, textvariable=girdi_var, width=32, bg="#111827", fg=YAZI_RENK, relief="flat").grid(
+            row=0, column=1, padx=4, pady=8, ipady=3
+        )
+        tk.Button(
+            pencere, text="Sec", command=lambda: klasor_sec(girdi_var), bg=BUTON_RENK, fg=YAZI_RENK, relief="flat"
+        ).grid(row=0, column=2, padx=(4, 10), pady=8)
+
+        tk.Label(pencere, text="Cikti Klasoru:", bg=ARKA_PLAN, fg=YAZI_RENK).grid(
+            row=1, column=0, padx=10, pady=8, sticky="e"
+        )
+        tk.Entry(pencere, textvariable=cikti_var, width=32, bg="#111827", fg=YAZI_RENK, relief="flat").grid(
+            row=1, column=1, padx=4, pady=8, ipady=3
+        )
+        tk.Button(
+            pencere, text="Sec", command=lambda: klasor_sec(cikti_var), bg=BUTON_RENK, fg=YAZI_RENK, relief="flat"
+        ).grid(row=1, column=2, padx=(4, 10), pady=8)
+
+        tk.Label(pencere, text="Filtre:", bg=ARKA_PLAN, fg=YAZI_RENK).grid(
+            row=2, column=0, padx=10, pady=8, sticky="e"
+        )
+        menu = tk.OptionMenu(pencere, filtre_var, *filtreler.keys())
+        menu.config(bg=BUTON_RENK, fg=YAZI_RENK, highlightthickness=0, relief="flat")
+        menu["menu"].config(bg=PANEL_RENK, fg=YAZI_RENK)
+        menu.grid(row=2, column=1, padx=4, pady=8, sticky="w")
+
+        def baslat():
+            girdi = girdi_var.get().strip()
+            cikti = cikti_var.get().strip()
+            if not girdi or not os.path.isdir(girdi):
+                messagebox.showwarning("Uyari", "Lutfen gecerli bir kaynak klasor secin.", parent=pencere)
+                return
+            if not cikti:
+                cikti = os.path.join(girdi, "cikti")
+                cikti_var.set(cikti)
+            try:
+                sayi = F.toplu_islem(girdi, cikti, filtreler[filtre_var.get()])
+                messagebox.showinfo(
+                    "Tamamlandi",
+                    f"{sayi} fotograf '{filtre_var.get()}' filtresiyle islendi.\nKlasor: {cikti}",
+                    parent=pencere,
+                )
+                self._durum_guncelle(f"Toplu islem tamamlandi: {sayi} fotograf")
+                pencere.destroy()
+            except Exception as hata:
+                messagebox.showerror("Hata", f"Toplu islem sirasinda hata:\n{hata}", parent=pencere)
+
+        tk.Button(
+            pencere,
+            text="Islemi Baslat",
+            command=baslat,
+            bg=VURGU_RENK,
+            fg="#ffffff",
+            relief="flat",
+            padx=14,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+        ).grid(row=3, column=0, columnspan=3, pady=(6, 12))
 
     def kaydet(self):
         if self.dizi is None:
