@@ -5,6 +5,8 @@ Bu dosyadaki fonksiyonlar sadece numpy dizisi alir ve numpy dizisi dondurur.
 Arayuz (Tkinter) kodundan bagimsizdir, bu yuzden tek basina test edilebilir.
 """
 
+from collections import deque
+import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -195,6 +197,152 @@ def yumusat(d: np.ndarray) -> np.ndarray:
     """Yumusatma filtresi (keskinlestirmenin tersi, Pillow SMOOTH)."""
     im = Image.fromarray(d).filter(ImageFilter.SMOOTH)
     return np.array(im)
+
+
+# =============================================================================
+# ILERI ISLEMLER: KONTRAST, KIRPMA, TOPLU ISLEM, SOBEL, HISTOGRAM, BOYA KOVASI
+# =============================================================================
+
+def kontrast(d: np.ndarray, miktar: int) -> np.ndarray:
+    """Kontrast ayari (-100..+100). Pikselleri orta nokta 128'den uzaklastirir/yaklastirir."""
+    faktor = (100 + miktar) / 100.0
+    sonuc = (d.astype(np.float32) - 128.0) * faktor + 128.0
+    return np.clip(sonuc, 0, 255).astype(np.uint8)
+
+
+def kirp(d: np.ndarray, x1: int, y1: int, x2: int, y2: int) -> np.ndarray:
+    """Verilen dikdortgen koordinatlarina gore fotografi kirpar."""
+    h, w = d.shape[:2]
+    sol = max(0, min(x1, x2))
+    sag = min(w, max(x1, x2))
+    ust = max(0, min(y1, y2))
+    alt = min(h, max(y1, y2))
+
+    # Cok kucuk veya gecersiz secimse fotografi bozma
+    if sag - sol < 2 or alt - ust < 2:
+        return d.copy()
+    return d[ust:alt, sol:sag].copy()
+
+
+DESTEKLENEN_UZANTILAR = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
+
+
+def toplu_islem(girdi_klasor: str, cikti_klasor: str, filtre_fn) -> int:
+    """Bir klasordeki tum fotograflara verilen filtreyi uygulayip kaydeder."""
+    os.makedirs(cikti_klasor, exist_ok=True)
+    islenen = 0
+
+    for dosya_adi in sorted(os.listdir(girdi_klasor)):
+        if not dosya_adi.lower().endswith(DESTEKLENEN_UZANTILAR):
+            continue
+        girdi_yolu = os.path.join(girdi_klasor, dosya_adi)
+        if not os.path.isfile(girdi_yolu):
+            continue
+
+        dizi = yukle(girdi_yolu)
+        sonuc = filtre_fn(dizi)
+        cikti_yolu = os.path.join(cikti_klasor, dosya_adi)
+        kaydet(sonuc, cikti_yolu)
+        islenen += 1
+
+    return islenen
+
+
+def sobel_kenar(d: np.ndarray) -> np.ndarray:
+    """
+    3x3 Sobel cekirdegi (konvolusyon) ile kenar bulma.
+    Yatay (Gx) ve dikey (Gy) cekirdekleri kayan pencere ile gezdirir.
+    """
+    g = gri(d)[:, :, 0].astype(np.float64)
+    h, w = g.shape
+
+    # Kenar pikselleri tasmadan okuyabilmek icin 1 piksel kenar dolgu ekliyoruz
+    dolgulu = np.pad(g, 1, mode="edge")
+
+    cekirdek_x = [
+        [-1, 0, 1],
+        [-2, 0, 2],
+        [-1, 0, 1],
+    ]
+    cekirdek_y = [
+        [-1, -2, -1],
+        [0, 0, 0],
+        [1, 2, 1],
+    ]
+
+    gx = np.zeros((h, w), dtype=np.float64)
+    gy = np.zeros((h, w), dtype=np.float64)
+
+    # 3x3 kayan pencere (konvolusyon)
+    for dy in range(3):
+        for dx in range(3):
+            pencere = dolgulu[dy : dy + h, dx : dx + w]
+            gx += cekirdek_x[dy][dx] * pencere
+            gy += cekirdek_y[dy][dx] * pencere
+
+    # Yatay ve dikey degisimlerin bileskesi (Pisagor)
+    buyukluk = np.hypot(gx, gy)
+    kenar_u8 = np.clip(buyukluk, 0, 255).astype(np.uint8)
+    return np.stack([kenar_u8, kenar_u8, kenar_u8], axis=2)
+
+
+def parlaklik_histogrami(d: np.ndarray, kutu_sayisi: int = 32) -> tuple[np.ndarray, np.ndarray]:
+    """Piksel parlaklik dagilimini (0-255) sayar. Grafik cizimi icin kullanilir."""
+    g = gri(d)[:, :, 0]
+    sayilar, sinirlar = np.histogram(g, bins=kutu_sayisi, range=(0, 256))
+    return sayilar, sinirlar
+
+
+def boya_kovasi(
+    d: np.ndarray,
+    bas_x: int,
+    bas_y: int,
+    yeni_renk: tuple[int, int, int],
+    tolerans: int = 35,
+) -> np.ndarray:
+    """
+    Tiklanan pikselden baslayip renk toleransi icindeki komsulari BFS ile boyar.
+    Saf ozyineleme (DFS) buyuk fotolarda recursion limit'e takilacagi icin
+    iteratif kuyruk (deque) ve ziyaret matrisi kullaniyoruz.
+    """
+    h, w = d.shape[:2]
+    if not (0 <= bas_x < w and 0 <= bas_y < h):
+        return d.copy()
+
+    sonuc = d.copy()
+    hedef_r, hedef_g, hedef_b = int(d[bas_y, bas_x, 0]), int(d[bas_y, bas_x, 1]), int(d[bas_y, bas_x, 2])
+    yr, yg, yb = yeni_renk
+
+    # Zaten ayni renge tiklandiysa bosuna gezme
+    if hedef_r == yr and hedef_g == yg and hedef_b == yb:
+        return sonuc
+
+    # Renk toleransina uyan pikselleri onceden isaretleyelim (BFS cok daha hizli calisir)
+    d_int = d.astype(np.int16)
+    uygun = (
+        (np.abs(d_int[:, :, 0] - hedef_r) <= tolerans)
+        & (np.abs(d_int[:, :, 1] - hedef_g) <= tolerans)
+        & (np.abs(d_int[:, :, 2] - hedef_b) <= tolerans)
+    )
+
+    ziyaret = np.zeros((h, w), dtype=bool)
+    kuyruk = deque([(bas_x, bas_y)])
+    ziyaret[bas_y, bas_x] = True
+
+    while kuyruk:
+        x, y = kuyruk.popleft()
+        sonuc[y, x, 0] = yr
+        sonuc[y, x, 1] = yg
+        sonuc[y, x, 2] = yb
+
+        # 4 komsuyu kontrol et (sag, sol, alt, ust)
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and not ziyaret[ny, nx] and uygun[ny, nx]:
+                ziyaret[ny, nx] = True
+                kuyruk.append((nx, ny))
+
+    return sonuc
+
 
 
 
