@@ -100,8 +100,22 @@ def _yazi_tipi_bul(boyut: int):
     return ImageFont.load_default()
 
 
-def damga(d: np.ndarray, metin: str = "© Foto Filtre") -> np.ndarray:
-    """Fotografin sag alt kosesine yari saydam serit uzerinde yazi basar."""
+DAMGA_RENKLERI = {
+    "Beyaz": (255, 255, 255, 235),
+    "Sari": (255, 224, 90, 235),
+    "Kirmizi": (255, 110, 110, 235),
+    "Mavi": (125, 200, 255, 235),
+    "Siyah": (20, 20, 20, 235),
+}
+
+
+def damga(
+    d: np.ndarray,
+    metin: str = "© Foto Filtre",
+    renk: str = "Beyaz",
+    kose: str = "Sag Alt",
+) -> np.ndarray:
+    """Fotografa secilen kose ve renkte yari saydam damga basar."""
     if not metin or not metin.strip():
         return d.copy()
 
@@ -122,18 +136,66 @@ def damga(d: np.ndarray, metin: str = "© Foto Filtre") -> np.ndarray:
 
     pad_x, pad_y = 10, 6
     kenar_bosluk = 10
+    kutu_g = yazi_g + 2 * pad_x
+    kutu_y = yazi_y + 2 * pad_y
 
-    x2 = genislik - kenar_bosluk
-    y2 = yukseklik - kenar_bosluk
-    x1 = max(0, x2 - yazi_g - 2 * pad_x)
-    y1 = max(0, y2 - yazi_y - 2 * pad_y)
+    # Kose secimine gore konum hesapla
+    if kose == "Sol Ust":
+        x1, y1 = kenar_bosluk, kenar_bosluk
+    elif kose == "Sag Ust":
+        x1, y1 = max(0, genislik - kenar_bosluk - kutu_g), kenar_bosluk
+    elif kose == "Sol Alt":
+        x1, y1 = kenar_bosluk, max(0, yukseklik - kenar_bosluk - kutu_y)
+    else:  # Sag Alt (varsayilan)
+        x1 = max(0, genislik - kenar_bosluk - kutu_g)
+        y1 = max(0, yukseklik - kenar_bosluk - kutu_y)
 
-    # Yari saydam siyah serit + beyaz yazi
-    ciz.rectangle([x1, y1, x2, y2], fill=(0, 0, 0, 110))
-    ciz.text((x1 + pad_x - kutu[0], y1 + pad_y - kutu[1]), metin, font=font, fill=(255, 255, 255, 235))
+    x2 = min(genislik, x1 + kutu_g)
+    y2 = min(yukseklik, y1 + kutu_y)
+
+    yazi_rengi = DAMGA_RENKLERI.get(renk, (255, 255, 255, 235))
+    # Siyah yazi secildiyse arkasi hafif beyaz serit olsun ki okunsun
+    serit_rengi = (255, 255, 255, 140) if renk == "Siyah" else (0, 0, 0, 110)
+
+    ciz.rectangle([x1, y1, x2, y2], fill=serit_rengi)
+    ciz.text((x1 + pad_x - kutu[0], y1 + pad_y - kutu[1]), metin, font=font, fill=yazi_rengi)
 
     # Iki katmani alpha_composite ile birlestirip RGB'ye donuyoruz
     return np.array(Image.alpha_composite(im, katman).convert("RGB"))
+
+
+# =============================================================================
+# GEOMETRIK ISLEMLER VE EK KOLAY FILTRELER
+# =============================================================================
+
+def dondur(d: np.ndarray) -> np.ndarray:
+    """90 derece saat yonunde dondurur. Piksel degeri degil, yeri degisir."""
+    # k=-1 saat yonu; .copy() diziyi bellekte bitisik tutar (Pillow icin)
+    return np.rot90(d, k=-1).copy()
+
+
+def aynala(d: np.ndarray) -> np.ndarray:
+    """Yatay aynalama (sag-sol ters cevir)."""
+    return np.fliplr(d).copy()
+
+
+def dikey_aynala(d: np.ndarray) -> np.ndarray:
+    """Dikey aynalama (ust-alt ters cevir)."""
+    return np.flipud(d).copy()
+
+
+def kirmizi_guclendir(d: np.ndarray, miktar: int = 40) -> np.ndarray:
+    """Sadece kirmizi (R) kanalini artirir, tasmayi clip ile engeller."""
+    sonuc = d.astype(np.int16)
+    sonuc[:, :, 0] += miktar
+    return np.clip(sonuc, 0, 255).astype(np.uint8)
+
+
+def yumusat(d: np.ndarray) -> np.ndarray:
+    """Yumusatma filtresi (keskinlestirmenin tersi, Pillow SMOOTH)."""
+    im = Image.fromarray(d).filter(ImageFilter.SMOOTH)
+    return np.array(im)
+
 
 
 
